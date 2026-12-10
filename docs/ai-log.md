@@ -108,3 +108,17 @@
 
  Expanded coverage to 28 passing tests verifying stability, immutability, and error handling.
 
+
+# AI Interaction Log - Build 3
+ (docs/architecture.md, src/domain/bookingStateMachine.js, src/http/router.js, src/http/app.js, src/config.js, src/server.js, public/index.html, package.json, test/build-3.test.js)
+
+### *What I asked:*
+ Implement Build 3 of the Event Ticketing capstone following `docs/build-3.md`: `docs/architecture.md` with three Mermaid diagrams and layer rules, an explicit booking state machine in `src/domain/bookingStateMachine.js`, a `node:http` router and server with `/health`, standard JSON errors, and safe static file serving from `public/`, `src/config.js` and `src/server.js` with a `"start"` script, and `node:test` coverage.
+
+### *What came back:*
+ Complete implementations for all Build 3 files: three Mermaid diagrams and one-sentence layer rules in `docs/architecture.md`; `BOOKING_STATES`, `FINAL_STATES`, `ALLOWED_TRANSITIONS`, `canTransition`, and `assertTransition` throwing `INVALID_TRANSITION` in `bookingStateMachine.js`; a `:params` router in `src/http/router.js`; an HTTP app in `src/http/app.js` with `/health`, `{"error":{"code","message"}}` error responses, bad JSON 400 / unknown `/api` 404 handling, no leaked stack traces, and path-traversal-safe static serving; `config.js`, `server.js`, `public/index.html`, and `"start"` in `package.json`; plus 12 new tests in `test/build-3.test.js` (40/40 total passing).
+
+### *What changed & why:*
+ Nothing. Reviewed the generated files, verified every rule against `docs/build-3.md`, and confirmed all 40 tests pass with `npm test` without modifying any Build 1 or Build 2 code.
+
+
