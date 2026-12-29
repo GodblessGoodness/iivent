@@ -1,6 +1,8 @@
+import { DomainError } from '../domain/errors.js';
 import { Queue } from '../domain/waitlistQueue.js';
 
 export function createMemoryRepository() {
+  const users = new Map();
   const events = new Map();
   const tiers = new Map();
   const bookings = new Map();
@@ -8,6 +10,32 @@ export function createMemoryRepository() {
   const waitlists = new Map();
 
   return {
+    async createUser(user) {
+      for (const existing of users.values()) {
+        if (existing.email.toLowerCase() === user.email.toLowerCase()) {
+          throw new DomainError('EMAIL_TAKEN', 'An account with this email already exists');
+        }
+      }
+      const record = { ...user, createdAt: user.createdAt ?? new Date().toISOString() };
+      users.set(record.id, record);
+      return { ...record };
+    },
+
+    async findUserById(userId) {
+      const record = users.get(userId);
+      return record ? { ...record } : null;
+    },
+
+    async findUserByEmail(email) {
+      for (const user of users.values()) {
+        if (user.email.toLowerCase() === email.toLowerCase()) return { ...user };
+      }
+      return null;
+    },
+
+    async listUsers() {
+      return Array.from(users.values(), (user) => ({ ...user }));
+    },
     async createEvent(event) {
       const record = { ...event, tierIds: [...(event.tierIds ?? [])] };
       events.set(record.id, record);
@@ -62,6 +90,30 @@ export function createMemoryRepository() {
       const record = { ...tier };
       tiers.set(record.id, record);
       return { ...record };
+    },
+
+    async reserveSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier) {
+        throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+      }
+      const seatsLeft = tier.capacity - tier.sold;
+      if (seatsLeft < quantity) {
+        const message =
+          seatsLeft === 0
+            ? `${tier.name} is sold out`
+            : `Only ${seatsLeft} ticket(s) left in ${tier.name}`;
+        throw new DomainError('SOLD_OUT', message, { seatsLeft });
+      }
+      tier.sold += quantity;
+      return { ...tier };
+    },
+
+    async releaseSeats(tierId, quantity) {
+      const tier = tiers.get(tierId);
+      if (!tier) return null;
+      tier.sold = Math.max(0, tier.sold - quantity);
+      return { ...tier };
     },
 
     async createBooking(booking) {

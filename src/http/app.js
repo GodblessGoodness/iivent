@@ -3,7 +3,12 @@ import { realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { openDatabase } from '../db/connection.js';
 import { DomainError } from '../domain/errors.js';
+import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
+import { createSqliteRepository } from '../repositories/sqlite.js';
+import { createBookingService } from '../services/bookingService.js';
+import { createEventService } from '../services/eventService.js';
 import { Router } from './router.js';
 
 const DEFAULT_PUBLIC_DIRECTORY = fileURLToPath(new URL('../../public/', import.meta.url));
@@ -31,7 +36,9 @@ const DOMAIN_ERROR_STATUS = {
   INVALID_CREDENTIALS: 401,
   FORBIDDEN: 403,
   NOT_FOUND: 404,
+  PAYMENT_DECLINED: 402,
   SOLD_OUT: 409,
+  NOT_SOLD_OUT: 409,
   INVALID_STATE: 409,
   INVALID_TRANSITION: 409,
   EMAIL_TAKEN: 409,
@@ -141,16 +148,97 @@ async function servePublicFile(response, pathname, publicDirectory, method) {
   }
 }
 
-export function createAppServer({ router = new Router(), publicDirectory = DEFAULT_PUBLIC_DIRECTORY } = {}) {
-  if (!router.match('GET', '/health')) {
-    router.get('/health', () => ({ status: 200, body: { status: 'ok' } }));
+function getCallerId(request) {
+  const header = request.headers['x-user-id'];
+  return Array.isArray(header) ? header[0] : header;
+}
+
+export function registerApiRoutes(router, { eventService, bookingService }) {
+  router.post('/api/events', async ({ request, body }) => {
+    const event = await eventService.createEvent(getCallerId(request), body);
+    return { status: 201, body: { event } };
+  });
+
+  router.post('/api/events/:id/tiers', async ({ request, params, body }) => {
+    const tier = await eventService.addTier(getCallerId(request), params.id, body);
+    return { status: 201, body: { tier } };
+  });
+
+  router.post('/api/events/:id/publish', async ({ request, params }) => {
+    const event = await eventService.publishEvent(getCallerId(request), params.id);
+    return { status: 200, body: { event } };
+  });
+
+  router.post('/api/events/:id/unpublish', async ({ request, params }) => {
+    const event = await eventService.unpublishEvent(getCallerId(request), params.id);
+    return { status: 200, body: { event } };
+  });
+
+  router.get('/api/events', async ({ url }) => {
+    const query = Object.fromEntries(url.searchParams.entries());
+    const events = await eventService.searchPublishedEvents(query);
+    return { status: 200, body: { events } };
+  });
+
+  router.get('/api/events/:id', async ({ params }) => {
+    const event = await eventService.getEvent(params.id);
+    return { status: 200, body: { event } };
+  });
+
+  router.post('/api/bookings', async ({ request, body }) => {
+    const booking = await bookingService.bookTickets(getCallerId(request), body);
+    return { status: 201, body: { booking } };
+  });
+
+  router.post('/api/bookings/:reference/pay', async ({ request, params, body }) => {
+    const booking = await bookingService.payBooking(getCallerId(request), params.reference, body);
+    return { status: 200, body: { booking } };
+  });
+
+  router.post('/api/bookings/:reference/cancel', async ({ request, params }) => {
+    const booking = await bookingService.cancelBooking(getCallerId(request), params.reference);
+    return { status: 200, body: { booking } };
+  });
+
+  router.get('/api/bookings/:reference', async ({ request, params }) => {
+    const booking = await bookingService.getBooking(getCallerId(request), params.reference);
+    return { status: 200, body: { booking } };
+  });
+
+  router.post('/api/waitlist', async ({ request, body }) => {
+    const waitlist = await bookingService.joinWaitlist(getCallerId(request), body);
+    return { status: 201, body: { waitlist } };
+  });
+
+  return router;
+}
+
+export function createAppServer({
+  router,
+  publicDirectory = DEFAULT_PUBLIC_DIRECTORY,
+  dbPath = ':memory:',
+  repository,
+  paymentGateway = createMockPaymentGateway(),
+  eventService,
+  bookingService,
+} = {}) {
+  const ownedDb = repository ? null : openDatabase(dbPath);
+  const activeRepository = repository ?? createSqliteRepository(ownedDb);
+  const activeEventService = eventService ?? createEventService(activeRepository);
+  const activeBookingService = bookingService ?? createBookingService(activeRepository, paymentGateway);
+
+  const activeRouter =
+    router ?? registerApiRoutes(new Router(), { eventService: activeEventService, bookingService: activeBookingService });
+
+  if (!activeRouter.match('GET', '/health')) {
+    activeRouter.get('/health', () => ({ status: 200, body: { status: 'ok' } }));
   }
 
-  return createServer(async (request, response) => {
+  const server = createServer(async (request, response) => {
     try {
       const url = new URL(request.url ?? '/', 'http://localhost');
       const method = (request.method ?? 'GET').toUpperCase();
-      const route = router.match(method, url.pathname);
+      const route = activeRouter.match(method, url.pathname);
       const body = await readJsonBody(request);
 
       if (route) {
@@ -176,5 +264,13 @@ export function createAppServer({ router = new Router(), publicDirectory = DEFAU
       sendError(response, 500, 'INTERNAL_ERROR', 'An unexpected error occurred');
     }
   });
+
+  if (ownedDb) {
+    server.on('close', () => {
+      ownedDb.close();
+    });
+  }
+
+  return server;
 }
 

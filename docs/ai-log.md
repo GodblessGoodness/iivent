@@ -122,3 +122,17 @@
  Nothing. Reviewed the generated files, verified every rule against `docs/build-3.md`, and confirmed all 40 tests pass with `npm test` without modifying any Build 1 or Build 2 code.
 
 
+# AI Interaction Log - Build 5
+ (src/db/schema.sql, src/db/connection.js, src/repositories/sqlite.js, src/repositories/memory.js, src/services/bookingService.js, src/config.js, src/http/app.js, src/server.js, scripts/seed.js, scripts/oversell-demo.js, test/build-5.test.js, package.json, .gitignore)
+
+### *What I asked:*
+ Implement Build 5 of the Event Ticketing capstone on branch `build-5`: replace in-memory storage with `node:sqlite` using parameterized queries and schema constraints (`users`, `events`, `ticket_tiers`, `bookings`, `waitlist` with `CHECK (sold >= 0 AND sold <= capacity)`), ensure data persists across server restarts, fix the overselling race condition with an atomic SQL `UPDATE` so 50 concurrent buyers competing for 1 seat yield exactly 1 success and 49 `SOLD_OUT` rejections, add `scripts/seed.js` and `scripts/oversell-demo.js` with npm scripts, and add `test/build-5.test.js`.
+
+### *What came back:*
+ Complete SQLite persistence and concurrency fix using Node's built-in `node:sqlite` (`DatabaseSync`): `src/db/schema.sql` and `src/db/connection.js` with foreign keys, busy timeout, and WAL mode; `src/repositories/sqlite.js` implementing the async repository contract with parameterized `?` queries, placeholder user creation for pre-Build-7 `x-user-id` headers, and atomic `reserveSeats`/`releaseSeats` updates; matching updates in `src/repositories/memory.js`; `src/services/bookingService.js` updated to reserve/release seats atomically with rollback on booking insert failure; `src/config.js` (`dbPath`), `src/http/app.js`, `src/server.js`, and `.gitignore`; idempotent `scripts/seed.js` and `scripts/oversell-demo.js` with `seed` and `oversell` npm scripts; and `test/build-5.test.js` covering persistence across restarts, 50-concurrent-requests-for-1-seat overselling protection, race-condition reproduction without the fix, SQLite constraints, SQL injection safety, and idempotent seeding. All 52/52 tests pass and `npm run oversell` reported 1 success, 49 `SOLD_OUT`, and `1 / 1` seats sold.
+
+### *What changed & why:*
+ Nothing. Verified the atomic SQL update, persistence across restarts, schema constraints, and test suite outputs.
+
+
+

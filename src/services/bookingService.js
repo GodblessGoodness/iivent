@@ -63,17 +63,7 @@ export function createBookingService(repository, paymentGateway) {
         throw new DomainError('INVALID_STATE', 'Cannot book tickets for an unpublished event');
       }
 
-      const seatsLeft = tier.capacity - tier.sold;
-      if (seatsLeft < quantity) {
-        const message =
-          seatsLeft === 0
-            ? `${tier.name} is sold out`
-            : `Only ${seatsLeft} ticket(s) left in ${tier.name}`;
-        throw new DomainError('SOLD_OUT', message, { seatsLeft });
-      }
-
-      tier.sold += quantity;
-      await repository.updateTier(tier);
+      const updatedTier = await repository.reserveSeats(tier.id, quantity);
 
       let reference;
       do {
@@ -85,14 +75,19 @@ export function createBookingService(repository, paymentGateway) {
         reference,
         userId: callerId,
         eventId: event.id,
-        tierId: tier.id,
+        tierId: updatedTier.id,
         quantity,
-        amountCents: tier.priceCents * quantity,
+        amountCents: updatedTier.priceCents * quantity,
         status: BOOKING_STATES.PENDING,
         createdAt: new Date().toISOString(),
       };
 
-      return repository.createBooking(booking);
+      try {
+        return await repository.createBooking(booking);
+      } catch (error) {
+        await repository.releaseSeats(updatedTier.id, quantity);
+        throw error;
+      }
     },
 
     async payBooking(userId, referenceOrId, rawInput) {
@@ -146,11 +141,7 @@ export function createBookingService(repository, paymentGateway) {
 
       assertTransition(booking.status, BOOKING_STATES.CANCELLED);
 
-      const tier = await repository.findTierById(booking.tierId);
-      if (tier) {
-        tier.sold = Math.max(0, tier.sold - booking.quantity);
-        await repository.updateTier(tier);
-      }
+      await repository.releaseSeats(booking.tierId, booking.quantity);
 
       booking.status = BOOKING_STATES.CANCELLED;
       booking.cancelledAt = new Date().toISOString();
