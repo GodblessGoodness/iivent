@@ -2,6 +2,11 @@ import { BOOKING_STATES, assertTransition } from '../domain/bookingStateMachine.
 import { DomainError } from '../domain/errors.js';
 import { newId, referenceCode } from '../domain/ids.js';
 import { MAX_TICKETS_PER_BOOKING } from '../domain/inventory.js';
+import {
+  DEFAULT_HOLD_DURATION_MS,
+  DEFAULT_OFFER_DURATION_MS,
+  WAITLIST_STATUSES,
+} from '../domain/waitlist.js';
 
 function requireUser(userId) {
   if (typeof userId !== 'string' || userId.trim() === '') {
@@ -31,12 +36,29 @@ async function findBookingByKey(repository, referenceOrId) {
   return repository.findBookingById(referenceOrId);
 }
 
-export function createBookingService(repository, paymentGateway) {
+export function createBookingService(
+  repository,
+  paymentGateway,
+  {
+    now = () => new Date(),
+    holdDurationMs = DEFAULT_HOLD_DURATION_MS,
+    offerDurationMs = DEFAULT_OFFER_DURATION_MS,
+  } = {},
+) {
   if (!repository) {
     throw new TypeError('createBookingService requires a repository');
   }
   if (!paymentGateway || typeof paymentGateway.charge !== 'function') {
     throw new TypeError('createBookingService requires a paymentGateway with charge()');
+  }
+
+  function currentTimestamps(atTime = now()) {
+    const baseMs = atTime.getTime();
+    return {
+      nowIso: new Date(baseMs).toISOString(),
+      holdExpiresAt: new Date(baseMs + holdDurationMs).toISOString(),
+      offerExpiresAt: new Date(baseMs + offerDurationMs).toISOString(),
+    };
   }
 
   return {
@@ -70,6 +92,7 @@ export function createBookingService(repository, paymentGateway) {
         reference = referenceCode();
       } while (await repository.findBookingByReference(reference));
 
+      const { nowIso, holdExpiresAt } = currentTimestamps();
       const booking = {
         id: newId(),
         reference,
@@ -79,7 +102,8 @@ export function createBookingService(repository, paymentGateway) {
         quantity,
         amountCents: updatedTier.priceCents * quantity,
         status: BOOKING_STATES.PENDING,
-        createdAt: new Date().toISOString(),
+        expiresAt: holdExpiresAt,
+        createdAt: nowIso,
       };
 
       try {
@@ -103,6 +127,24 @@ export function createBookingService(repository, paymentGateway) {
         throw new DomainError('FORBIDDEN', 'You can only pay for your own booking');
       }
 
+      const atTime = now();
+      if (
+        booking.status === BOOKING_STATES.PENDING &&
+        booking.expiresAt &&
+        atTime.getTime() >= new Date(booking.expiresAt).getTime()
+      ) {
+        const { nowIso, offerExpiresAt } = currentTimestamps(atTime);
+        await repository.cancelBookingAndPromote(booking.id, {
+          nowIso,
+          offerExpiresAt,
+          markOfferAs: WAITLIST_STATUSES.EXPIRED,
+        });
+        throw new DomainError(
+          'BOOKING_EXPIRED',
+          'Booking reservation has expired and seats have been released',
+        );
+      }
+
       assertTransition(booking.status, BOOKING_STATES.PAID);
 
       const outcome = input.decline === true ? 'decline' : input.outcome ?? 'success';
@@ -117,10 +159,12 @@ export function createBookingService(repository, paymentGateway) {
       }
 
       booking.status = BOOKING_STATES.PAID;
-      booking.paidAt = new Date().toISOString();
+      booking.paidAt = atTime.toISOString();
       booking.chargeId = chargeResult.chargeId;
 
-      return repository.updateBooking(booking);
+      const updated = await repository.updateBooking(booking);
+      await repository.markWaitlistClaimedForBooking(booking.id);
+      return updated;
     },
 
     async cancelBooking(userId, referenceOrId) {
@@ -141,15 +185,21 @@ export function createBookingService(repository, paymentGateway) {
 
       assertTransition(booking.status, BOOKING_STATES.CANCELLED);
 
-      await repository.releaseSeats(booking.tierId, booking.quantity);
+      const { nowIso, offerExpiresAt } = currentTimestamps();
+      const result = await repository.cancelBookingAndPromote(booking.id, {
+        nowIso,
+        offerExpiresAt,
+        markOfferAs: WAITLIST_STATUSES.CANCELLED,
+      });
 
-      booking.status = BOOKING_STATES.CANCELLED;
-      booking.cancelledAt = new Date().toISOString();
+      if (!result) {
+        throw new DomainError('INVALID_TRANSITION', 'Booking could not be cancelled');
+      }
 
-      return repository.updateBooking(booking);
+      return result.cancelledBooking;
     },
 
-    async joinWaitlist(userId, rawInput) {
+    async joinWaitlist(userId, rawInput, expectedEventId = undefined) {
       const callerId = requireUser(userId);
       const input = requireObject(rawInput);
 
@@ -160,7 +210,7 @@ export function createBookingService(repository, paymentGateway) {
       const quantity = validateQuantity(input.quantity ?? 1);
 
       const tier = await repository.findTierById(tierId);
-      if (!tier) {
+      if (!tier || (expectedEventId && tier.eventId !== expectedEventId)) {
         throw new DomainError('NOT_FOUND', 'Ticket tier not found');
       }
 
@@ -169,13 +219,78 @@ export function createBookingService(repository, paymentGateway) {
         throw new DomainError('NOT_SOLD_OUT', 'Seats are available, so book them instead');
       }
 
+      const existing = await repository.findActiveWaitlistEntry(tierId, callerId);
+      if (existing) {
+        throw new DomainError(
+          'ALREADY_ON_WAITLIST',
+          'You already have an active waitlist entry for this tier',
+        );
+      }
+
       const { position } = await repository.enqueueWaitlist(tierId, {
         userId: callerId,
         quantity,
-        joinedAt: new Date().toISOString(),
+        joinedAt: now().toISOString(),
       });
 
-      return { tierId, userId: callerId, quantity, position };
+      return {
+        tierId,
+        eventId: tier.eventId,
+        userId: callerId,
+        quantity,
+        status: WAITLIST_STATUSES.WAITING,
+        position,
+      };
+    },
+
+    async listWaitlistByTier(tierId) {
+      if (typeof tierId !== 'string' || tierId.trim() === '') {
+        throw new DomainError('VALIDATION', 'tierId is required');
+      }
+      const tier = await repository.findTierById(tierId.trim());
+      if (!tier) {
+        throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+      }
+      return repository.listWaitlist(tier.id);
+    },
+
+    async listWaitlistByEvent(eventId, tierId = undefined) {
+      const event = await repository.findEventById(eventId);
+      if (!event) {
+        throw new DomainError('NOT_FOUND', 'Event not found');
+      }
+      if (tierId) {
+        const tier = await repository.findTierById(tierId);
+        if (!tier || tier.eventId !== event.id) {
+          throw new DomainError('NOT_FOUND', 'Ticket tier not found');
+        }
+        return repository.listWaitlist(tier.id);
+      }
+      return repository.listWaitlistByEventId(event.id);
+    },
+
+    async expirePendingBookings(overrideNow) {
+      const atTime = overrideNow ?? now();
+      const { nowIso, offerExpiresAt } = currentTimestamps(atTime);
+      const expired = await repository.listExpiredPendingBookings(nowIso);
+
+      let expiredCount = 0;
+      const promoted = [];
+
+      for (const booking of expired) {
+        const result = await repository.cancelBookingAndPromote(booking.id, {
+          nowIso,
+          offerExpiresAt,
+          markOfferAs: WAITLIST_STATUSES.EXPIRED,
+        });
+        if (!result) continue;
+        expiredCount += 1;
+        if (result.promotion) {
+          promoted.push(result.promotion);
+        }
+      }
+
+      return { expiredCount, promoted };
     },
 
     async getBooking(userId, referenceOrId) {
@@ -191,4 +306,3 @@ export function createBookingService(repository, paymentGateway) {
     },
   };
 }
-
