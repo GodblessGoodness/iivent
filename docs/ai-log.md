@@ -135,4 +135,32 @@
  Nothing. Verified the atomic SQL update, persistence across restarts, schema constraints, and test suite outputs.
 
 
+# AI Interaction Log - Build 6
+ (src/domain/waitlist.js, src/db/schema.sql, src/db/connection.js, src/repositories/sqlite.js, src/repositories/memory.js, src/services/bookingService.js, src/services/expirationWorker.js, src/http/app.js, src/server.js, test/build-4.test.js, test/build-6.test.js)
+
+### *What I asked:*
+ Implement Build 6 of the Event Ticketing capstone on branch `build-6`: add a waitlist queue (`POST /api/events/:eventId/waitlist` and tier endpoints) when ticket tiers sell out, build an automated reservation expiration worker that cancels unpaid pending bookings after the 10-minute window and promotes the next eligible user in FIFO order, maintain data integrity with SQLite transactions across waitlist state changes, and add `test/build-6.test.js`.
+
+### *What came back:*
+ Complete waitlist queue, expiration worker, and transactional promotion: `src/domain/waitlist.js` defining statuses, 10-minute hold/offer defaults, and `canPromoteWaiter`; updated `src/db/schema.sql` and idempotent migration in `src/db/connection.js`; transactional `cancelBookingAndPromote` (`BEGIN IMMEDIATE` / `COMMIT` / `ROLLBACK`) plus waitlist queries in `src/repositories/sqlite.js` and matching methods in `src/repositories/memory.js`; updated `src/services/bookingService.js` (injectable clock, `BOOKING_EXPIRED` 410, `ALREADY_ON_WAITLIST` 409, auto-promotion on expire/cancel, `claimed` on payment); `src/services/expirationWorker.js`; new HTTP routes in `src/http/app.js`; worker wired into `src/server.js`; and `test/build-6.test.js` covering FIFO ordering, duplicate/sold-out/event checks, expiry, chained promotion, worker lifecycle, and rollback.
+
+### *What changed & why:*
+ Updated one existing assertion in `test/build-4.test.js` where cancelling a 2-seat booking now leaves 1 seat available instead of 2 because `user-wait-1` (waiting for 1 seat) is automatically promoted and held atomically. Verified all 57/57 tests pass with `npm test`.
+
+
+
+# AI Interaction Log - Build 6
+ (src/domain/waitlist.js, src/db/schema.sql, src/db/connection.js, src/repositories/sqlite.js, src/repositories/memory.js, src/services/bookingService.js, src/services/expirationWorker.js, src/http/app.js, src/server.js, test/build-4.test.js, test/build-6.test.js)
+
+### *What I asked:*
+ Implement Build 6 of the Event Ticketing capstone on branch `build-6`: add a waitlist queue (`POST /api/events/:eventId/waitlist` and `GET` endpoints) for sold-out tiers, implement an automated reservation expiration worker that cancels unpaid pending bookings after the 10-minute hold window and promotes the next eligible user in FIFO order, maintain data integrity with SQLite transactions, and add `test/build-6.test.js`.
+
+### *What came back:*
+ Implemented `src/domain/waitlist.js`, updated `src/db/schema.sql` and `src/db/connection.js` with `expires_at` and waitlist offer tracking (`status`, `offer_expires_at`, `offered_booking_id`), added transactional `cancelBookingAndPromote` (`BEGIN IMMEDIATE ... COMMIT` / `ROLLBACK`) in `src/repositories/sqlite.js` and matching methods in `src/repositories/memory.js`, updated `src/services/bookingService.js` with controllable clock expiration, `410 BOOKING_EXPIRED`, `ALREADY_ON_WAITLIST`, and `claimed` transitions, created `src/services/expirationWorker.js` wired into `src/server.js`, added waitlist HTTP routes in `src/http/app.js`, and added `test/build-6.test.js`.
+
+### *What changed & why:*
+ Updated one assertion in `test/build-4.test.js` (`seatsLeft` after cancellation changed from `2` to `1`) because Build 6's automatic FIFO waitlist promotion immediately reserves 1 of the 2 freed seats for `user-wait-1`. All 57/57 tests pass with `npm test`.
+
+
+
 

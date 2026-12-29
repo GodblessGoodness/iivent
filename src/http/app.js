@@ -39,6 +39,8 @@ const DOMAIN_ERROR_STATUS = {
   PAYMENT_DECLINED: 402,
   SOLD_OUT: 409,
   NOT_SOLD_OUT: 409,
+  ALREADY_ON_WAITLIST: 409,
+  BOOKING_EXPIRED: 410,
   INVALID_STATE: 409,
   INVALID_TRANSITION: 409,
   EMAIL_TAKEN: 409,
@@ -205,9 +207,26 @@ export function registerApiRoutes(router, { eventService, bookingService }) {
     return { status: 200, body: { booking } };
   });
 
+  router.post('/api/events/:eventId/waitlist', async ({ request, params, body }) => {
+    const waitlist = await bookingService.joinWaitlist(getCallerId(request), body, params.eventId);
+    return { status: 201, body: { waitlist } };
+  });
+
+  router.get('/api/events/:eventId/waitlist', async ({ params, url }) => {
+    const tierId = url.searchParams.get('tierId') || undefined;
+    const waitlist = await bookingService.listWaitlistByEvent(params.eventId, tierId);
+    return { status: 200, body: { waitlist } };
+  });
+
   router.post('/api/waitlist', async ({ request, body }) => {
     const waitlist = await bookingService.joinWaitlist(getCallerId(request), body);
     return { status: 201, body: { waitlist } };
+  });
+
+  router.get('/api/waitlist', async ({ url }) => {
+    const tierId = url.searchParams.get('tierId') || '';
+    const waitlist = await bookingService.listWaitlistByTier(tierId);
+    return { status: 200, body: { waitlist } };
   });
 
   return router;

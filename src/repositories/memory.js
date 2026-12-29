@@ -1,4 +1,7 @@
+import { BOOKING_STATES } from '../domain/bookingStateMachine.js';
 import { DomainError } from '../domain/errors.js';
+import { newId, referenceCode } from '../domain/ids.js';
+import { ACTIVE_WAITLIST_STATUSES, WAITLIST_STATUSES, canPromoteWaiter } from '../domain/waitlist.js';
 import { Queue } from '../domain/waitlistQueue.js';
 
 export function createMemoryRepository() {
@@ -8,6 +11,7 @@ export function createMemoryRepository() {
   const bookings = new Map();
   const bookingsByReference = new Map();
   const waitlists = new Map();
+  let nextWaitlistId = 1;
 
   return {
     async createUser(user) {
@@ -144,19 +148,42 @@ export function createMemoryRepository() {
       return Array.from(bookings.values(), (booking) => ({ ...booking }));
     },
 
+    async listExpiredPendingBookings(nowIso) {
+      return Array.from(bookings.values())
+        .filter((b) => b.status === BOOKING_STATES.PENDING && b.expiresAt && b.expiresAt <= nowIso)
+        .map((b) => ({ ...b }));
+    },
+
     async enqueueWaitlist(tierId, entry) {
       let queue = waitlists.get(tierId);
       if (!queue) {
         queue = new Queue();
         waitlists.set(tierId, queue);
       }
-      queue.enqueue({ ...entry });
-      return { position: queue.size };
+      const record = {
+        id: nextWaitlistId++,
+        tierId,
+        status: WAITLIST_STATUSES.WAITING,
+        ...entry,
+      };
+      queue.enqueue(record);
+      const waitingCount = queue.toArray().filter((item) => item.status === WAITLIST_STATUSES.WAITING).length;
+      return { position: waitingCount };
+    },
+
+    async findActiveWaitlistEntry(tierId, userId) {
+      const queue = waitlists.get(tierId);
+      if (!queue) return null;
+      const entry = queue
+        .toArray()
+        .find((item) => item.userId === userId && ACTIVE_WAITLIST_STATUSES.has(item.status));
+      return entry ? { ...entry } : null;
     },
 
     async peekWaitlist(tierId) {
       const queue = waitlists.get(tierId);
-      const entry = queue?.peek();
+      if (!queue) return null;
+      const entry = queue.toArray().find((item) => item.status === WAITLIST_STATUSES.WAITING);
       return entry ? { ...entry } : null;
     },
 
@@ -169,6 +196,84 @@ export function createMemoryRepository() {
     async listWaitlist(tierId) {
       const queue = waitlists.get(tierId);
       return queue ? queue.toArray().map((entry) => ({ ...entry })) : [];
+    },
+
+    async listWaitlistByEventId(eventId) {
+      const event = events.get(eventId);
+      if (!event) return [];
+      const results = [];
+      for (const tierId of event.tierIds) {
+        const queue = waitlists.get(tierId);
+        if (!queue) continue;
+        for (const entry of queue.toArray()) {
+          results.push({ ...entry });
+        }
+      }
+      return results.sort((a, b) => a.id - b.id);
+    },
+
+    async markWaitlistClaimedForBooking(bookingId) {
+      for (const queue of waitlists.values()) {
+        for (const entry of queue.toArray()) {
+          if (entry.offeredBookingId === bookingId) {
+            entry.status = WAITLIST_STATUSES.CLAIMED;
+            return { ...entry };
+          }
+        }
+      }
+      return null;
+    },
+
+    async cancelBookingAndPromote(bookingId, { nowIso, offerExpiresAt, markOfferAs = WAITLIST_STATUSES.CANCELLED }) {
+      const booking = bookings.get(bookingId);
+      if (!booking || booking.status !== BOOKING_STATES.PENDING) return null;
+
+      booking.status = BOOKING_STATES.CANCELLED;
+      booking.cancelledAt = nowIso;
+
+      const tier = tiers.get(booking.tierId);
+      if (tier) {
+        tier.sold = Math.max(0, tier.sold - booking.quantity);
+      }
+
+      const queue = waitlists.get(booking.tierId);
+      let promotion = null;
+      if (queue) {
+        const items = queue.toArray();
+        for (const item of items) {
+          if (item.offeredBookingId === bookingId && item.status === WAITLIST_STATUSES.OFFERED) {
+            item.status = markOfferAs;
+          }
+        }
+        const head = items.find((item) => item.status === WAITLIST_STATUSES.WAITING);
+        if (head && tier && canPromoteWaiter(head, tier.capacity - tier.sold)) {
+          tier.sold += head.quantity;
+          let reference;
+          do {
+            reference = referenceCode();
+          } while (bookingsByReference.has(reference));
+          const newBooking = {
+            id: newId(),
+            reference,
+            userId: head.userId,
+            eventId: tier.eventId,
+            tierId: tier.id,
+            quantity: head.quantity,
+            amountCents: tier.priceCents * head.quantity,
+            status: BOOKING_STATES.PENDING,
+            expiresAt: offerExpiresAt,
+            createdAt: nowIso,
+          };
+          bookings.set(newBooking.id, newBooking);
+          bookingsByReference.set(newBooking.reference, newBooking);
+          head.status = WAITLIST_STATUSES.OFFERED;
+          head.offerExpiresAt = offerExpiresAt;
+          head.offeredBookingId = newBooking.id;
+          promotion = { waitlistEntry: { ...head }, booking: { ...newBooking } };
+        }
+      }
+
+      return { cancelledBooking: { ...booking }, promotion };
     },
   };
 }

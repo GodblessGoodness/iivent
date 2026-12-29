@@ -402,7 +402,7 @@ test('Cancel releases unpaid seats, rejects paying cancelled or double cancel, a
     assert.equal(wait2.status, 201);
     assert.equal(wait2.data.waitlist.position, 2);
 
-    // Cancel pending booking -> releases 2 seats
+    // Cancel pending booking -> releases 2 seats and auto-promotes user-wait-1 (1 seat)
     const cancelled = await requestJson(baseUrl, `/api/bookings/${ref}/cancel`, {
       method: 'POST',
       userId: 'user-1',
@@ -411,7 +411,7 @@ test('Cancel releases unpaid seats, rejects paying cancelled or double cancel, a
     assert.equal(cancelled.data.booking.status, 'cancelled');
 
     const evAfterCancel = await requestJson(baseUrl, `/api/events/${event.id}`);
-    assert.equal(evAfterCancel.data.event.seatsLeft, 2);
+    assert.equal(evAfterCancel.data.event.seatsLeft, 1);
 
     // Paying cancelled booking is rejected with INVALID_TRANSITION
     const payCancelled = await requestJson(baseUrl, `/api/bookings/${ref}/pay`, {
