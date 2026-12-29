@@ -1,3 +1,7 @@
+import { fileURLToPath } from 'node:url';
+
+const DEFAULT_DB_PATH = fileURLToPath(new URL('../../data/iivent.sqlite', import.meta.url));
+
 export function loadConfig(env = process.env) {
   const rawPort = env.PORT;
   let port = 3000;
@@ -13,8 +17,8 @@ export function loadConfig(env = process.env) {
   return Object.freeze({
     port,
     host: env.HOST?.trim() || '127.0.0.1',
+    dbPath: env.DB_PATH?.trim() || DEFAULT_DB_PATH,
   });
 }
 
 export const config = loadConfig();
-

@@ -147,3 +147,10 @@ vite.config.ts.timestamp-*
 
 # Turbo Repo
 .turbo
+
+# SQLite local database files
+data/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+
