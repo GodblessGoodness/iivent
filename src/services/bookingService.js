@@ -293,6 +293,12 @@ export function createBookingService(
       return { expiredCount, promoted };
     },
 
+    async listBookingsByUser(userId) {
+      const callerId = requireUser(userId);
+      const all = await repository.listBookings();
+      return all.filter((booking) => booking.userId === callerId);
+    },
+
     async getBooking(userId, referenceOrId) {
       const callerId = requireUser(userId);
       const booking = await findBookingByKey(repository, referenceOrId);

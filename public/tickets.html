@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iivent — My Tickets</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header id="site-nav"></header>
+
+  <main>
+    <h1>My Tickets</h1>
+    <div id="status" class="message info hidden" role="status"></div>
+    <div id="tickets-list"></div>
+  </main>
+
+  <script type="module">
+    import { apiRequest } from '/js/api.js';
+    import { formatMoney, getToken, renderNav } from '/js/session.js';
+
+    renderNav(document.getElementById('site-nav'));
+
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('tickets-list');
+
+    function showStatus(text, type = 'info') {
+      statusEl.textContent = text;
+      statusEl.className = `message ${type}`;
+    }
+
+    if (!getToken()) {
+      showStatus('Please log in to view your tickets.', 'info');
+      listEl.innerHTML = '<a class="btn" href="/login.html">Go to Login</a>';
+    } else {
+      loadBookings();
+    }
+
+    async function loadBookings() {
+      showStatus('Loading your bookings...', 'info');
+      listEl.innerHTML = '';
+      try {
+        const { bookings } = await apiRequest('/api/bookings');
+        statusEl.className = 'message info hidden';
+        if (bookings.length === 0) {
+          listEl.innerHTML = '<p class="muted">You have no bookings yet. <a href="/index.html">Browse events</a>.</p>';
+          return;
+        }
+        for (const booking of bookings) {
+          const card = document.createElement('article');
+          card.className = 'card';
+
+          const header = document.createElement('div');
+          header.className = 'row';
+          header.innerHTML = `<strong>Ref: ${booking.reference}</strong>`;
+          const badge = document.createElement('span');
+          badge.className = `badge ${booking.status}`;
+          badge.textContent = booking.status;
+          header.append(badge);
+
+          const details = document.createElement('p');
+          details.className = 'muted';
+          details.textContent = `${booking.quantity} ticket(s) · ${formatMoney(booking.amountCents)}`;
+          card.append(header, details);
+
+          if (booking.status === 'pending') {
+            const actions = document.createElement('div');
+            actions.className = 'row';
+
+            const payBtn = document.createElement('button');
+            payBtn.type = 'button';
+            payBtn.className = 'small';
+            payBtn.textContent = 'Pay (Mock Success)';
+            payBtn.addEventListener('click', async () => {
+              payBtn.disabled = true;
+              try {
+                await apiRequest(`/api/bookings/${booking.reference}/pay`, {
+                  method: 'POST',
+                  body: { outcome: 'success' },
+                });
+                showStatus(`Booking ${booking.reference} paid!`, 'success');
+                await loadBookings();
+              } catch (err) {
+                showStatus(err.message, 'error');
+                await loadBookings();
+              }
+            });
+
+            const cancelBtn = document.createElement('button');
+            cancelBtn.type = 'button';
+            cancelBtn.className = 'small danger';
+            cancelBtn.textContent = 'Cancel';
+            cancelBtn.addEventListener('click', async () => {
+              cancelBtn.disabled = true;
+              try {
+                await apiRequest(`/api/bookings/${booking.reference}/cancel`, { method: 'POST' });
+                showStatus(`Booking ${booking.reference} cancelled.`, 'success');
+                await loadBookings();
+              } catch (err) {
+                showStatus(err.message, 'error');
+              }
+            });
+
+            actions.append(payBtn, cancelBtn);
+            card.append(actions);
+          }
+
+          listEl.append(card);
+        }
+      } catch (err) {
+        showStatus(err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>

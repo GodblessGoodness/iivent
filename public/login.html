@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iivent — Login &amp; Sign Up</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header id="site-nav"></header>
+
+  <main style="max-width: 480px;">
+    <h1>Account Access</h1>
+    <div id="status" class="message info hidden" role="status"></div>
+
+    <div class="row" style="margin-bottom: 1rem;">
+      <button type="button" id="tab-login">Log in</button>
+      <button type="button" id="tab-signup" class="secondary">Sign up</button>
+    </div>
+
+    <form id="login-form" class="card">
+      <label for="login-email">Email</label>
+      <input id="login-email" type="email" required autocomplete="email">
+
+      <label for="login-password">Password</label>
+      <input id="login-password" type="password" required autocomplete="current-password">
+
+      <button type="submit" id="login-submit">Log in</button>
+    </form>
+
+    <form id="signup-form" class="card hidden">
+      <label for="signup-name">Full name</label>
+      <input id="signup-name" type="text" required autocomplete="name">
+
+      <label for="signup-email">Email</label>
+      <input id="signup-email" type="email" required autocomplete="email">
+
+      <label for="signup-password">Password (min 8 characters)</label>
+      <input id="signup-password" type="password" minlength="8" required autocomplete="new-password">
+
+      <label for="signup-role">Role</label>
+      <select id="signup-role">
+        <option value="attendee">Attendee</option>
+        <option value="organizer">Organizer</option>
+        <option value="staff">Staff</option>
+      </select>
+
+      <button type="submit" id="signup-submit">Create account</button>
+    </form>
+  </main>
+
+  <script type="module">
+    import { apiRequest } from '/js/api.js';
+    import { renderNav, setSession } from '/js/session.js';
+
+    renderNav(document.getElementById('site-nav'));
+
+    const statusEl = document.getElementById('status');
+    const loginTab = document.getElementById('tab-login');
+    const signupTab = document.getElementById('tab-signup');
+    const loginForm = document.getElementById('login-form');
+    const signupForm = document.getElementById('signup-form');
+
+    function showStatus(text, type = 'info') {
+      statusEl.textContent = text;
+      statusEl.className = `message ${type}`;
+    }
+
+    function redirectByRole(role) {
+      window.location.href = role === 'organizer' ? '/organizer.html' : '/tickets.html';
+    }
+
+    loginTab.addEventListener('click', () => {
+      loginForm.classList.remove('hidden');
+      signupForm.classList.add('hidden');
+      loginTab.className = '';
+      signupTab.className = 'secondary';
+    });
+
+    signupTab.addEventListener('click', () => {
+      signupForm.classList.remove('hidden');
+      loginForm.classList.add('hidden');
+      signupTab.className = '';
+      loginTab.className = 'secondary';
+    });
+
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('login-submit');
+      btn.disabled = true;
+      showStatus('Logging in...', 'info');
+      try {
+        const data = await apiRequest('/api/auth/login', {
+          method: 'POST',
+          body: {
+            email: document.getElementById('login-email').value.trim(),
+            password: document.getElementById('login-password').value,
+          },
+        });
+        setSession(data.token, data.user);
+        redirectByRole(data.user.role);
+      } catch (err) {
+        showStatus(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    signupForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('signup-submit');
+      btn.disabled = true;
+      showStatus('Creating account...', 'info');
+      try {
+        const data = await apiRequest('/api/auth/signup', {
+          method: 'POST',
+          body: {
+            name: document.getElementById('signup-name').value.trim(),
+            email: document.getElementById('signup-email').value.trim(),
+            password: document.getElementById('signup-password').value,
+            role: document.getElementById('signup-role').value,
+          },
+        });
+        setSession(data.token, data.user);
+        redirectByRole(data.user.role);
+      } catch (err) {
+        showStatus(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  </script>
+</body>
+</html>

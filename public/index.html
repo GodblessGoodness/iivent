@@ -3,13 +3,152 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>iivent — Event Ticketing &amp; Booking</title>
+  <title>iivent — Events</title>
+  <link rel="stylesheet" href="/css/style.css">
 </head>
 <body>
+  <header id="site-nav"></header>
+
   <main>
-    <h1>iivent</h1>
-    <p>Event Ticketing and Booking System — server is running.</p>
+    <h1>Published Events</h1>
+    <div id="status" class="message info hidden" role="status"></div>
+
+    <form id="search-form" class="card">
+      <div class="row">
+        <input id="q" type="search" placeholder="Search title or venue">
+        <input id="city" type="text" placeholder="City (e.g. Lagos)">
+        <select id="sortBy" aria-label="Sort events">
+          <option value="date">Sort by date</option>
+          <option value="price">Sort by price</option>
+          <option value="availability">Sort by availability</option>
+        </select>
+        <button type="submit">Search</button>
+      </div>
+    </form>
+
+    <div id="events-list" class="grid"></div>
   </main>
+
+  <script type="module">
+    import { apiRequest } from '/js/api.js';
+    import { formatMoney, getToken, renderNav } from '/js/session.js';
+
+    renderNav(document.getElementById('site-nav'));
+
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('events-list');
+    const formEl = document.getElementById('search-form');
+
+    function showStatus(text, type = 'info') {
+      statusEl.textContent = text;
+      statusEl.className = `message ${type}`;
+    }
+
+    function clearStatus() {
+      statusEl.className = 'message info hidden';
+    }
+
+    async function loadEvents() {
+      showStatus('Loading events...', 'info');
+      listEl.innerHTML = '';
+
+      const params = new URLSearchParams();
+      const q = document.getElementById('q').value.trim();
+      const city = document.getElementById('city').value.trim();
+      const sortBy = document.getElementById('sortBy').value;
+      if (q) params.set('q', q);
+      if (city) params.set('city', city);
+      if (sortBy) params.set('sortBy', sortBy);
+
+      try {
+        const { events } = await apiRequest(`/api/events?${params.toString()}`);
+        clearStatus();
+        if (events.length === 0) {
+          listEl.innerHTML = '<p class="muted">No published events found.</p>';
+          return;
+        }
+        for (const ev of events) {
+          const card = document.createElement('article');
+          card.className = 'card';
+
+          const title = document.createElement('h2');
+          title.textContent = ev.title;
+          const meta = document.createElement('p');
+          meta.className = 'muted';
+          meta.textContent = `${ev.city}${ev.venue ? ` · ${ev.venue}` : ''} · ${new Date(ev.startsAt).toLocaleString()}`;
+          card.append(title, meta);
+
+          for (const tier of ev.tiers) {
+            const row = document.createElement('div');
+            row.className = 'tier-row';
+
+            const info = document.createElement('span');
+            info.textContent = `${tier.name} — ${formatMoney(tier.priceCents)} (${tier.seatsLeft} left)`;
+
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'small';
+            if (tier.seatsLeft > 0) {
+              btn.textContent = 'Book 1';
+              btn.addEventListener('click', async () => {
+                if (!getToken()) {
+                  window.location.href = '/login.html';
+                  return;
+                }
+                btn.disabled = true;
+                try {
+                  const { booking } = await apiRequest('/api/bookings', {
+                    method: 'POST',
+                    body: { tierId: tier.id, quantity: 1 },
+                  });
+                  showStatus(`Booked! Reference ${booking.reference}. Complete payment in My Tickets.`, 'success');
+                  await loadEvents();
+                } catch (err) {
+                  showStatus(err.message, 'error');
+                } finally {
+                  btn.disabled = false;
+                }
+              });
+            } else {
+              btn.textContent = 'Join waitlist';
+              btn.className = 'small secondary';
+              btn.addEventListener('click', async () => {
+                if (!getToken()) {
+                  window.location.href = '/login.html';
+                  return;
+                }
+                btn.disabled = true;
+                try {
+                  const { waitlist } = await apiRequest(`/api/events/${ev.id}/waitlist`, {
+                    method: 'POST',
+                    body: { tierId: tier.id, quantity: 1 },
+                  });
+                  showStatus(`Joined waitlist at position #${waitlist.position}.`, 'success');
+                } catch (err) {
+                  showStatus(err.message, 'error');
+                } finally {
+                  btn.disabled = false;
+                }
+              });
+            }
+
+            row.append(info, btn);
+            card.append(row);
+          }
+
+          listEl.append(card);
+        }
+      } catch (err) {
+        showStatus(err.message, 'error');
+      }
+    }
+
+    formEl.addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadEvents();
+    });
+
+    loadEvents();
+  </script>
 </body>
 </html>
-

@@ -109,12 +109,15 @@ export function createEventService(repository) {
     },
 
     async addTier(userId, eventId, rawInput) {
-      requireUser(userId);
+      const callerId = requireUser(userId);
       const input = requireObject(rawInput);
 
       const event = await repository.findEventById(eventId);
       if (!event) {
         throw new DomainError('NOT_FOUND', 'Event not found');
+      }
+      if (event.organizerId !== callerId) {
+        throw new DomainError('FORBIDDEN', 'You can only modify your own events');
       }
 
       const tier = {
@@ -130,11 +133,46 @@ export function createEventService(repository) {
       return formatTier(saved);
     },
 
-    async publishEvent(userId, eventId) {
-      requireUser(userId);
+    async editEvent(userId, eventId, rawInput) {
+      const callerId = requireUser(userId);
+      const input = requireObject(rawInput);
+
       const event = await repository.findEventById(eventId);
       if (!event) {
         throw new DomainError('NOT_FOUND', 'Event not found');
+      }
+      if (event.organizerId !== callerId) {
+        throw new DomainError('FORBIDDEN', 'You can only modify your own events');
+      }
+
+      if (input.title !== undefined) event.title = requireText(input.title, 'Title');
+      if (input.city !== undefined) event.city = requireText(input.city, 'City');
+      if (input.venue !== undefined) event.venue = String(input.venue).trim();
+      if (input.startsAt !== undefined || input.date !== undefined) {
+        const rawDate = input.startsAt ?? input.date;
+        if (typeof rawDate !== 'string' || rawDate.trim() === '') {
+          throw new DomainError('VALIDATION', 'startsAt must be a valid date');
+        }
+        const date = new Date(rawDate.trim());
+        if (Number.isNaN(date.getTime())) {
+          throw new DomainError('VALIDATION', 'startsAt must be a valid date');
+        }
+        event.startsAt = date.toISOString();
+      }
+
+      const updated = await repository.updateEvent(event);
+      const tiers = await repository.listTiersByEventId(updated.id);
+      return toEventSummary(updated, tiers);
+    },
+
+    async publishEvent(userId, eventId) {
+      const callerId = requireUser(userId);
+      const event = await repository.findEventById(eventId);
+      if (!event) {
+        throw new DomainError('NOT_FOUND', 'Event not found');
+      }
+      if (event.organizerId !== callerId) {
+        throw new DomainError('FORBIDDEN', 'You can only publish your own events');
       }
 
       const tiers = await repository.listTiersByEventId(event.id);
@@ -148,16 +186,31 @@ export function createEventService(repository) {
     },
 
     async unpublishEvent(userId, eventId) {
-      requireUser(userId);
+      const callerId = requireUser(userId);
       const event = await repository.findEventById(eventId);
       if (!event) {
         throw new DomainError('NOT_FOUND', 'Event not found');
+      }
+      if (event.organizerId !== callerId) {
+        throw new DomainError('FORBIDDEN', 'You can only unpublish your own events');
       }
 
       const tiers = await repository.listTiersByEventId(event.id);
       event.status = 'draft';
       const updated = await repository.updateEvent(event);
       return toEventSummary(updated, tiers);
+    },
+
+    async listOrganizerEvents(userId) {
+      const callerId = requireUser(userId);
+      const allEvents = await repository.listEvents();
+      const ownEvents = allEvents.filter((event) => event.organizerId === callerId);
+      return Promise.all(
+        ownEvents.map(async (event) => {
+          const tiers = await repository.listTiersByEventId(event.id);
+          return toEventSummary(event, tiers);
+        }),
+      );
     },
 
     async getEvent(eventId) {
