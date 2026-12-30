@@ -1,7 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { config } from '../src/config.js';
 import { createAppServer } from '../src/http/app.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
+import { signToken } from '../src/lib/token.js';
+
+function authHeaderFor(userId) {
+  const role = userId.startsWith('org') ? 'organizer' : 'attendee';
+  const token = signToken(
+    { sub: userId, email: `${userId}@test.local`, name: userId, role },
+    { secret: config.tokenSecret },
+  );
+  return `Bearer ${token}`;
+}
 
 async function withApiServer(options, fn) {
   if (typeof options === 'function') {
@@ -21,7 +32,7 @@ async function withApiServer(options, fn) {
 
 async function requestJson(baseUrl, path, { method = 'GET', userId, body } = {}) {
   const headers = {};
-  if (userId !== undefined) headers['x-user-id'] = userId;
+  if (userId !== undefined) headers.authorization = authHeaderFor(userId);
   if (body !== undefined) headers['content-type'] = 'application/json';
 
   const response = await fetch(`${baseUrl}${path}`, {

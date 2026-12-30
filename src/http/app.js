@@ -3,12 +3,15 @@ import { realpath, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { config } from '../config.js';
 import { openDatabase } from '../db/connection.js';
 import { DomainError } from '../domain/errors.js';
 import { createMockPaymentGateway } from '../lib/mockPaymentGateway.js';
 import { createSqliteRepository } from '../repositories/sqlite.js';
+import { createAuthService } from '../services/authService.js';
 import { createBookingService } from '../services/bookingService.js';
 import { createEventService } from '../services/eventService.js';
+import { requireRole, requireUser } from './guards.js';
 import { Router } from './router.js';
 
 const DEFAULT_PUBLIC_DIRECTORY = fileURLToPath(new URL('../../public/', import.meta.url));
@@ -150,32 +153,67 @@ async function servePublicFile(response, pathname, publicDirectory, method) {
   }
 }
 
-function getCallerId(request) {
-  const header = request.headers['x-user-id'];
-  return Array.isArray(header) ? header[0] : header;
-}
+export function registerApiRoutes(
+  router,
+  { authService, eventService, bookingService, tokenSecret = config.tokenSecret, now },
+) {
+  const authOpts = { tokenSecret, now };
 
-export function registerApiRoutes(router, { eventService, bookingService }) {
+  // Auth routes
+  router.post('/api/auth/signup', async ({ body }) => {
+    const result = await authService.signup(body);
+    return { status: 201, body: result };
+  });
+
+  router.post('/api/auth/login', async ({ body }) => {
+    const result = await authService.login(body);
+    return { status: 200, body: result };
+  });
+
+  router.get('/api/auth/me', async ({ request }) => {
+    const caller = requireUser(request, authOpts);
+    const user = await authService.me(caller.id);
+    return { status: 200, body: { user } };
+  });
+
+  // Organizer event routes (organizer role + ownership enforced)
   router.post('/api/events', async ({ request, body }) => {
-    const event = await eventService.createEvent(getCallerId(request), body);
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const event = await eventService.createEvent(user.id, body);
     return { status: 201, body: { event } };
   });
 
+  router.patch('/api/events/:id', async ({ request, params, body }) => {
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const event = await eventService.editEvent(user.id, params.id, body);
+    return { status: 200, body: { event } };
+  });
+
   router.post('/api/events/:id/tiers', async ({ request, params, body }) => {
-    const tier = await eventService.addTier(getCallerId(request), params.id, body);
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const tier = await eventService.addTier(user.id, params.id, body);
     return { status: 201, body: { tier } };
   });
 
   router.post('/api/events/:id/publish', async ({ request, params }) => {
-    const event = await eventService.publishEvent(getCallerId(request), params.id);
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const event = await eventService.publishEvent(user.id, params.id);
     return { status: 200, body: { event } };
   });
 
   router.post('/api/events/:id/unpublish', async ({ request, params }) => {
-    const event = await eventService.unpublishEvent(getCallerId(request), params.id);
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const event = await eventService.unpublishEvent(user.id, params.id);
     return { status: 200, body: { event } };
   });
 
+  router.get('/api/organizer/events', async ({ request }) => {
+    const user = requireRole(requireUser(request, authOpts), 'organizer');
+    const events = await eventService.listOrganizerEvents(user.id);
+    return { status: 200, body: { events } };
+  });
+
+  // Public event browsing
   router.get('/api/events', async ({ url }) => {
     const query = Object.fromEntries(url.searchParams.entries());
     const events = await eventService.searchPublishedEvents(query);
@@ -187,28 +225,41 @@ export function registerApiRoutes(router, { eventService, bookingService }) {
     return { status: 200, body: { event } };
   });
 
+  // Bookings (verified user + ownership enforced)
+  router.get('/api/bookings', async ({ request }) => {
+    const user = requireUser(request, authOpts);
+    const bookings = await bookingService.listBookingsByUser(user.id);
+    return { status: 200, body: { bookings } };
+  });
+
   router.post('/api/bookings', async ({ request, body }) => {
-    const booking = await bookingService.bookTickets(getCallerId(request), body);
+    const user = requireUser(request, authOpts);
+    const booking = await bookingService.bookTickets(user.id, body);
     return { status: 201, body: { booking } };
   });
 
   router.post('/api/bookings/:reference/pay', async ({ request, params, body }) => {
-    const booking = await bookingService.payBooking(getCallerId(request), params.reference, body);
+    const user = requireUser(request, authOpts);
+    const booking = await bookingService.payBooking(user.id, params.reference, body);
     return { status: 200, body: { booking } };
   });
 
   router.post('/api/bookings/:reference/cancel', async ({ request, params }) => {
-    const booking = await bookingService.cancelBooking(getCallerId(request), params.reference);
+    const user = requireUser(request, authOpts);
+    const booking = await bookingService.cancelBooking(user.id, params.reference);
     return { status: 200, body: { booking } };
   });
 
   router.get('/api/bookings/:reference', async ({ request, params }) => {
-    const booking = await bookingService.getBooking(getCallerId(request), params.reference);
+    const user = requireUser(request, authOpts);
+    const booking = await bookingService.getBooking(user.id, params.reference);
     return { status: 200, body: { booking } };
   });
 
+  // Waitlist
   router.post('/api/events/:eventId/waitlist', async ({ request, params, body }) => {
-    const waitlist = await bookingService.joinWaitlist(getCallerId(request), body, params.eventId);
+    const user = requireUser(request, authOpts);
+    const waitlist = await bookingService.joinWaitlist(user.id, body, params.eventId);
     return { status: 201, body: { waitlist } };
   });
 
@@ -219,7 +270,8 @@ export function registerApiRoutes(router, { eventService, bookingService }) {
   });
 
   router.post('/api/waitlist', async ({ request, body }) => {
-    const waitlist = await bookingService.joinWaitlist(getCallerId(request), body);
+    const user = requireUser(request, authOpts);
+    const waitlist = await bookingService.joinWaitlist(user.id, body);
     return { status: 201, body: { waitlist } };
   });
 
@@ -238,16 +290,29 @@ export function createAppServer({
   dbPath = ':memory:',
   repository,
   paymentGateway = createMockPaymentGateway(),
+  authService,
   eventService,
   bookingService,
+  tokenSecret = config.tokenSecret,
+  tokenTtlSeconds = config.tokenTtlSeconds,
+  now,
 } = {}) {
   const ownedDb = repository ? null : openDatabase(dbPath);
   const activeRepository = repository ?? createSqliteRepository(ownedDb);
+  const activeAuthService =
+    authService ?? createAuthService(activeRepository, { tokenSecret, tokenTtlSeconds, now });
   const activeEventService = eventService ?? createEventService(activeRepository);
-  const activeBookingService = bookingService ?? createBookingService(activeRepository, paymentGateway);
+  const activeBookingService = bookingService ?? createBookingService(activeRepository, paymentGateway, { now });
 
   const activeRouter =
-    router ?? registerApiRoutes(new Router(), { eventService: activeEventService, bookingService: activeBookingService });
+    router ??
+    registerApiRoutes(new Router(), {
+      authService: activeAuthService,
+      eventService: activeEventService,
+      bookingService: activeBookingService,
+      tokenSecret,
+      now,
+    });
 
   if (!activeRouter.match('GET', '/health')) {
     activeRouter.get('/health', () => ({ status: 200, body: { status: 'ok' } }));
@@ -292,4 +357,3 @@ export function createAppServer({
 
   return server;
 }
-

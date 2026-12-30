@@ -1,6 +1,16 @@
+import { config } from '../src/config.js';
 import { createAppServer } from '../src/http/app.js';
 import { openDatabase } from '../src/db/connection.js';
+import { signToken } from '../src/lib/token.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
+
+function authHeader(userId, role = 'attendee') {
+  const token = signToken(
+    { sub: userId, email: `${userId}@demo.local`, name: userId, role },
+    { secret: config.tokenSecret },
+  );
+  return `Bearer ${token}`;
+}
 
 async function runOversellDemo() {
   const db = openDatabase(':memory:');
@@ -12,9 +22,10 @@ async function runOversellDemo() {
   const baseUrl = `http://127.0.0.1:${port}`;
 
   try {
+    const orgAuth = authHeader('org-1', 'organizer');
     const created = await fetch(`${baseUrl}/api/events`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-user-id': 'org-1' },
+      headers: { 'content-type': 'application/json', authorization: orgAuth },
       body: JSON.stringify({
         title: 'Last Ticket Concert',
         city: 'Lagos',
@@ -25,13 +36,13 @@ async function runOversellDemo() {
 
     const tierRes = await fetch(`${baseUrl}/api/events/${created.event.id}/tiers`, {
       method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-user-id': 'org-1' },
+      headers: { 'content-type': 'application/json', authorization: orgAuth },
       body: JSON.stringify({ name: 'Last Seat', priceCents: 100000, capacity: 1 }),
     }).then((r) => r.json());
 
     await fetch(`${baseUrl}/api/events/${created.event.id}/publish`, {
       method: 'POST',
-      headers: { 'x-user-id': 'org-1' },
+      headers: { authorization: orgAuth },
     });
 
     const tierId = tierRes.tier.id;
@@ -40,7 +51,7 @@ async function runOversellDemo() {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
-          'x-user-id': `attendee-${index + 1}`,
+          authorization: authHeader(`attendee-${index + 1}`, 'attendee'),
         },
         body: JSON.stringify({ tierId, quantity: 1 }),
       }).then(async (res) => ({ status: res.status, body: await res.json() })),

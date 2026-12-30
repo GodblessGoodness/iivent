@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iivent — Organizer Dashboard</title>
+  <link rel="stylesheet" href="/css/style.css">
+</head>
+<body>
+  <header id="site-nav"></header>
+
+  <main>
+    <h1>Organizer Dashboard</h1>
+    <div id="status" class="message info hidden" role="status"></div>
+
+    <section id="create-section" class="card">
+      <h2>Create Event (Draft)</h2>
+      <form id="create-event-form">
+        <label for="title">Title</label>
+        <input id="title" type="text" required placeholder="Lagos Tech Meetup">
+
+        <label for="city">City</label>
+        <input id="city" type="text" required placeholder="Lagos">
+
+        <label for="venue">Venue</label>
+        <input id="venue" type="text" placeholder="Yaba Hub">
+
+        <label for="startsAt">Date &amp; time</label>
+        <input id="startsAt" type="datetime-local" required>
+
+        <button type="submit" id="create-event-btn">Create event</button>
+      </form>
+    </section>
+
+    <section>
+      <h2>My Events</h2>
+      <div id="organizer-events"></div>
+    </section>
+  </main>
+
+  <script type="module">
+    import { apiRequest } from '/js/api.js';
+    import { formatMoney, getToken, getUser, renderNav } from '/js/session.js';
+
+    renderNav(document.getElementById('site-nav'));
+
+    const statusEl = document.getElementById('status');
+    const listEl = document.getElementById('organizer-events');
+    const createSection = document.getElementById('create-section');
+    const createForm = document.getElementById('create-event-form');
+
+    function showStatus(text, type = 'info') {
+      statusEl.textContent = text;
+      statusEl.className = `message ${type}`;
+    }
+
+    const user = getUser();
+    if (!getToken()) {
+      createSection.classList.add('hidden');
+      showStatus('Please log in as an organizer to manage events.', 'info');
+      listEl.innerHTML = '<a class="btn" href="/login.html">Go to Login</a>';
+    } else if (user?.role !== 'organizer') {
+      createSection.classList.add('hidden');
+      showStatus('Only organizer accounts can manage events.', 'error');
+    } else {
+      loadOrganizerEvents();
+    }
+
+    createForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const btn = document.getElementById('create-event-btn');
+      btn.disabled = true;
+      try {
+        const rawDate = document.getElementById('startsAt').value;
+        await apiRequest('/api/events', {
+          method: 'POST',
+          body: {
+            title: document.getElementById('title').value.trim(),
+            city: document.getElementById('city').value.trim(),
+            venue: document.getElementById('venue').value.trim(),
+            startsAt: new Date(rawDate).toISOString(),
+          },
+        });
+        createForm.reset();
+        showStatus('Draft event created!', 'success');
+        await loadOrganizerEvents();
+      } catch (err) {
+        showStatus(err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+    async function loadOrganizerEvents() {
+      showStatus('Loading your events...', 'info');
+      listEl.innerHTML = '';
+      try {
+        const { events } = await apiRequest('/api/organizer/events');
+        statusEl.className = 'message info hidden';
+        if (events.length === 0) {
+          listEl.innerHTML = '<p class="muted">No events yet. Create your first draft above.</p>';
+          return;
+        }
+        for (const ev of events) {
+          const card = document.createElement('article');
+          card.className = 'card';
+
+          const header = document.createElement('div');
+          header.className = 'row';
+          const title = document.createElement('h3');
+          title.textContent = ev.title;
+          title.style.margin = '0';
+          const badge = document.createElement('span');
+          badge.className = `badge ${ev.status}`;
+          badge.textContent = ev.status;
+
+          const toggleBtn = document.createElement('button');
+          toggleBtn.type = 'button';
+          toggleBtn.className = ev.status === 'published' ? 'small secondary' : 'small';
+          toggleBtn.textContent = ev.status === 'published' ? 'Unpublish' : 'Publish';
+          toggleBtn.addEventListener('click', async () => {
+            toggleBtn.disabled = true;
+            try {
+              const action = ev.status === 'published' ? 'unpublish' : 'publish';
+              await apiRequest(`/api/events/${ev.id}/${action}`, { method: 'POST' });
+              showStatus(`Event ${action}ed.`, 'success');
+              await loadOrganizerEvents();
+            } catch (err) {
+              showStatus(err.message, 'error');
+            } finally {
+              toggleBtn.disabled = false;
+            }
+          });
+
+          header.append(title, badge, toggleBtn);
+          const meta = document.createElement('p');
+          meta.className = 'muted';
+          meta.textContent = `${ev.city}${ev.venue ? ` · ${ev.venue}` : ''} · ${new Date(ev.startsAt).toLocaleString()}`;
+          card.append(header, meta);
+
+          for (const tier of ev.tiers) {
+            const tierRow = document.createElement('div');
+            tierRow.className = 'tier-row';
+            tierRow.textContent = `${tier.name} — ${formatMoney(tier.priceCents)} (${tier.sold}/${tier.capacity} sold)`;
+            card.append(tierRow);
+          }
+
+          const tierForm = document.createElement('form');
+          tierForm.className = 'row';
+          tierForm.style.marginTop = '0.75rem';
+          tierForm.innerHTML = `
+            <input type="text" name="name" placeholder="Tier name (e.g. General)" required>
+            <input type="number" name="priceCents" placeholder="Price in kobo/cents" min="0" step="1" required>
+            <input type="number" name="capacity" placeholder="Capacity" min="1" step="1" required>
+            <button type="submit" class="small">Add tier</button>
+          `;
+          tierForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const fd = new FormData(tierForm);
+            try {
+              await apiRequest(`/api/events/${ev.id}/tiers`, {
+                method: 'POST',
+                body: {
+                  name: String(fd.get('name')).trim(),
+                  priceCents: Number(fd.get('priceCents')),
+                  capacity: Number(fd.get('capacity')),
+                },
+              });
+              showStatus('Ticket tier added!', 'success');
+              await loadOrganizerEvents();
+            } catch (err) {
+              showStatus(err.message, 'error');
+            }
+          });
+          card.append(tierForm);
+
+          listEl.append(card);
+        }
+      } catch (err) {
+        showStatus(err.message, 'error');
+      }
+    }
+  </script>
+</body>
+</html>

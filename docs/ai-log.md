@@ -148,6 +148,26 @@
  Updated one existing assertion in `test/build-4.test.js` where cancelling a 2-seat booking now leaves 1 seat available instead of 2 because `user-wait-1` (waiting for 1 seat) is automatically promoted and held atomically. Verified all 57/57 tests pass with `npm test`.
 
 
+# AI Interaction Log - Build 7
+ (src/lib/password.js, src/lib/token.js, src/config.js, src/services/authService.js, src/http/guards.js, src/services/eventService.js, src/services/bookingService.js, src/http/app.js, public/css/style.css, public/js/api.js, public/js/session.js, public/index.html, public/login.html, public/tickets.html, public/organizer.html, scripts/oversell-demo.js, test/build-4.test.js, test/build-5.test.js, test/build-6.test.js, test/build-7.test.js)
+
+### *What I asked:*
+ Implement Build 7 on branch `build-7` using Node.js 22.13+ built-ins only, SQLite, and vanilla HTML/CSS/JS: scrypt password hashing with random salt, HS256 signed tokens with expiration, three roles (`organizer`, `attendee`, `staff`), replace `x-user-id` with verified Bearer token auth and ownership/role checks (`401`/`403`), connect frontend pages (Login/Signup, My Tickets, Organizer Dashboard) to the live API via `fetch`, and add `test/build-7.test.js` while keeping all Build 1–6 tests passing.
+
+### *What came back:*
+ Complete auth layer (`password.js`, `token.js`, `authService.js`, `guards.js`), protected routes with role and ownership checks across `eventService.js`, `bookingService.js`, and `app.js`, connected vanilla frontend (`api.js`, `session.js`, `style.css`, `index.html`, `login.html`, `tickets.html`, `organizer.html`), updated earlier tests and `oversell-demo.js` to use signed Bearer tokens, and `test/build-7.test.js`. All 61/61 tests passed.
+
+### *What changed & why:*
+ - **Authentication & Authorization**: Added password hashing, signed token generation/verification, role checks (`401`/`403`), and cross-user isolation so attendees and organizers cannot access or modify each other's records.
+ - **Connected Frontend**: Wired Login/Signup, My Tickets, and Organizer Dashboard pages to the live API.
+ - **Known UX Issues Identified During Manual Testing**:
+   - The UI is very basic and needs visual/layout polish.
+   - Missing full event details on the browsing/booking view.
+   - Cannot pay for multiple/all selected tickets in a single checkout action.
+   - *(Deferred UI polish for now so Builds 8 and 9 features can be integrated first.)*
+
+
+
 
 # AI Interaction Log - Build 6
  (src/domain/waitlist.js, src/db/schema.sql, src/db/connection.js, src/repositories/sqlite.js, src/repositories/memory.js, src/services/bookingService.js, src/services/expirationWorker.js, src/http/app.js, src/server.js, test/build-4.test.js, test/build-6.test.js)

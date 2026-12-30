@@ -1,13 +1,24 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { config } from '../src/config.js';
 import { openDatabase } from '../src/db/connection.js';
 import { createAppServer } from '../src/http/app.js';
 import { createMockPaymentGateway } from '../src/lib/mockPaymentGateway.js';
+import { signToken } from '../src/lib/token.js';
 import { createSqliteRepository } from '../src/repositories/sqlite.js';
 import { createBookingService } from '../src/services/bookingService.js';
 import { createEventService } from '../src/services/eventService.js';
 import { createExpirationWorker } from '../src/services/expirationWorker.js';
 import { WAITLIST_STATUSES } from '../src/domain/waitlist.js';
+
+function authHeaderFor(userId) {
+  const role = userId.startsWith('org') ? 'organizer' : 'attendee';
+  const token = signToken(
+    { sub: userId, email: `${userId}@test.local`, name: userId, role },
+    { secret: config.tokenSecret },
+  );
+  return `Bearer ${token}`;
+}
 
 async function withServer(options, fn) {
   const server = createAppServer(options);
@@ -23,7 +34,7 @@ async function withServer(options, fn) {
 
 async function requestJson(baseUrl, path, { method = 'GET', userId, body } = {}) {
   const headers = {};
-  if (userId !== undefined) headers['x-user-id'] = userId;
+  if (userId !== undefined) headers.authorization = authHeaderFor(userId);
   if (body !== undefined) headers['content-type'] = 'application/json';
 
   const response = await fetch(`${baseUrl}${path}`, {

@@ -14,10 +14,22 @@ export function loadConfig(env = process.env) {
     port = parsed;
   }
 
+  const rawTtl = env.TOKEN_TTL_SECONDS;
+  let tokenTtlSeconds = 86400;
+  if (rawTtl !== undefined && rawTtl !== '') {
+    const parsedTtl = Number(rawTtl);
+    if (!Number.isInteger(parsedTtl) || parsedTtl < 1) {
+      throw new RangeError(`Invalid TOKEN_TTL_SECONDS environment variable: ${rawTtl}`);
+    }
+    tokenTtlSeconds = parsedTtl;
+  }
+
   return Object.freeze({
     port,
     host: env.HOST?.trim() || '127.0.0.1',
     dbPath: env.DB_PATH?.trim() || DEFAULT_DB_PATH,
+    tokenSecret: env.TOKEN_SECRET?.trim() || 'dev-insecure-secret-change-in-production',
+    tokenTtlSeconds,
   });
 }
 
